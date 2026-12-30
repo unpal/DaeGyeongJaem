@@ -12,7 +12,8 @@ public enum PlayerButtons
     Revive,
     UseItem,
     DropItem,
-    ThrowItem
+    ThrowItem,
+    Crouch
 }
 
 public struct NetworkInputData : INetworkInput

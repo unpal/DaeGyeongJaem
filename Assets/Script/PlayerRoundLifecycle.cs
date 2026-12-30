@@ -47,7 +47,8 @@ public class PlayerRoundLifecycle : MonoBehaviour
             movement.ResetForNextRound(spawnPosition, spawnRotation);
         gameState.RpcResetMovement(spawnPosition, spawnRotation);
         fallDamage?.ResetForNextRound();
-        // playerNoise?.RestartPeriodicNoise();
+        playerNoise?.ResetForNextRound();
+        SoundExposureSystem.ResetForNewRound();
 
         if (controller != null)
             controller.Teleport(spawnPosition, spawnRotation);

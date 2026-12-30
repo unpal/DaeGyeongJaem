@@ -52,6 +52,7 @@ public class PlayerCondition : NetworkBehaviour
     private GameManager gameManager;
     private PrototypeRoundManager prototypeRoundManager;
     private Un movement;
+    private PlayerNoise playerNoise;
 
     public float BaseMaxStamina => Mathf.Max(0f, baseMaxStamina);
     public float CurrentMaxStamina => Mathf.Clamp(
@@ -69,6 +70,7 @@ public class PlayerCondition : NetworkBehaviour
     {
         playerGameState = GetComponent<PlayerGameState>();
         movement = GetComponent<Un>();
+        playerNoise = GetComponent<PlayerNoise>();
     }
 
     public override void Spawned()
@@ -373,6 +375,7 @@ public void ApplyTemporaryDamage(float amount)
         ReviveTarget = null;
         ReviveElapsed = 0f;
         ReviveNeedsRelease = true;
+        SetReviveSoundActive(false);
         InGameUIManager.Instance?.CancelRevive();
     }
 
@@ -436,12 +439,36 @@ public void ApplyTemporaryDamage(float amount)
         }
 
         ReviveElapsed += deltaTime;
+        SetReviveSoundActive(true);
         if (ReviveElapsed < reviveDuration)
             return;
 
         if (target.RecoverFromDowned())
             RemoveReviveItem();
         CancelRevive();
+    }
+
+    private void SetReviveSoundActive(bool active)
+    {
+        if (playerNoise == null)
+            playerNoise = GetComponent<PlayerNoise>();
+
+        float maxDistance = SoundExposureSystem.Config.reviveMaxDistance;
+        if (playerNoise != null)
+        {
+            playerNoise.SetContinuousSound(SoundSourceCategory.Revive, active, maxDistance);
+        }
+        else if (playerGameState == null || !playerGameState.IsSeeker)
+        {
+            SoundExposureSystem.ReportSound(
+                transform.position,
+                SoundExposureType.Continuous,
+                maxDistance,
+                followTarget: transform,
+                sourceId: nameof(SoundSourceCategory.Revive),
+                isActive: active,
+                category: SoundSourceCategory.Revive);
+        }
     }
 
     private bool RecoverFromDowned()
@@ -471,6 +498,7 @@ public void ApplyTemporaryDamage(float amount)
         ReviveTarget = null;
         ReviveElapsed = 0f;
         ReviveNeedsRelease = false;
+        SetReviveSoundActive(false);
         CurrentStamina = BaseMaxStamina;
         TemporaryDamage = 0f;
         PermanentDamage = 0f;

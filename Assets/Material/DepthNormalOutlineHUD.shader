@@ -12,6 +12,7 @@ Shader "Dotori/DepthNormalOutlineHUD"
         _FogEnd ("Fog End", Float) = 25
         _LineColor ("Line Color", Color) = (1, 1, 1, 1)
         _BgColor ("Background Color", Color) = (0, 0, 0, 1)
+        _RevealFeather ("Reveal Edge Feather", Float) = 0.8
 
         [HideInInspector] _StencilComp ("Stencil Comparison", Float) = 8
         [HideInInspector] _Stencil ("Stencil ID", Float) = 0
@@ -59,7 +60,7 @@ Shader "Dotori/DepthNormalOutlineHUD"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            #pragma target 2.0
+            #pragma target 3.5
 
             #pragma multi_compile_local _ UNITY_UI_CLIP_RECT
             #pragma multi_compile_local _ UNITY_UI_ALPHACLIP
@@ -89,6 +90,10 @@ Shader "Dotori/DepthNormalOutlineHUD"
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
 
+            #define MAX_REVEAL_ZONES 16
+            int _RevealZoneCount;
+            float4 _RevealZones[MAX_REVEAL_ZONES];
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
                 half4 _Color;
@@ -99,6 +104,7 @@ Shader "Dotori/DepthNormalOutlineHUD"
                 float _FogEnd;
                 half4 _LineColor;
                 half4 _BgColor;
+                float _RevealFeather;
                 float4 _ClipRect;
                 float _UIMaskSoftnessX;
                 float _UIMaskSoftnessY;
@@ -159,6 +165,44 @@ Shader "Dotori/DepthNormalOutlineHUD"
                 half4 color = lerp(_BgColor, _LineColor, edge);
                 color.rgb *= spriteSample.rgb * IN.color.rgb;
                 color.a *= spriteSample.a * IN.color.a;
+
+                if (_RevealZoneCount > 0)
+                {
+                    float rawCenterDepth = SampleSceneDepth(screenUV);
+                    #if UNITY_REVERSED_Z
+                        bool hasGeometry = rawCenterDepth > 0.00001;
+                        float deviceDepth = rawCenterDepth;
+                    #else
+                        bool hasGeometry = rawCenterDepth < 0.99999;
+                        float deviceDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawCenterDepth);
+                    #endif
+
+                    if (hasGeometry)
+                    {
+                        float3 worldPos = ComputeWorldSpacePosition(screenUV, deviceDepth, UNITY_MATRIX_I_VP);
+                        float feather = max(_RevealFeather, 0.001);
+                        half revealMask = 0.0h;
+
+                        [loop]
+                        for (int i = 0; i < MAX_REVEAL_ZONES; i++)
+                        {
+                            if (i >= _RevealZoneCount)
+                                break;
+
+                            float4 zone = _RevealZones[i];
+                            float radius = zone.w;
+                            if (radius <= 0.001)
+                                continue;
+
+                            float dist = distance(worldPos, zone.xyz);
+                            float innerRadius = max(0.0, radius - feather);
+                            half zoneReveal = (half)(1.0 - smoothstep(innerRadius, radius, dist));
+                            revealMask = max(revealMask, zoneReveal);
+                        }
+
+                        color.a *= (1.0h - revealMask);
+                    }
+                }
 
                 #ifdef UNITY_UI_CLIP_RECT
                     float2 clipDist = min(IN.positionLocal - _ClipRect.xy, _ClipRect.zw - IN.positionLocal);

@@ -10,6 +10,20 @@ public class ClimbingConfig : ScriptableObject
     [Min(0f)] public float gravity = 16f;
     public float groundedStickVelocity = -2f;
 
+    [Header("Crouch")]
+    [Tooltip("앉아서 이동 시 걷기 속도 대비 배율 (기본 0.5 = 절반)")]
+    [Range(0.1f, 1f)] public float crouchSpeedMultiplier = 0.5f;
+    [Tooltip("앉기 입력 토글 사용 여부 (false = Ctrl 홀드)")]
+    public bool crouchToggle = false;
+    [Tooltip("앉았을 때 CharacterController 높이 비율")]
+    [Range(0.35f, 0.95f)] public float crouchHeightRatio = 0.6f;
+    [Tooltip("앉았을 때 캐릭터 모델 Y 스케일 비율 (타 플레이어 시점 표시용)")]
+    [Range(0.4f, 0.95f)] public float crouchVisualScaleY = 0.65f;
+    [Tooltip("앉기/기상 자세 전환 보간 속도")]
+    [Min(1f)] public float crouchTransitionSpeed = 12f;
+    [Tooltip("앉은 상태에서 기상할 때 천장 충돌을 검사할 레이어")]
+    public LayerMask crouchStandCheckLayers = ~((1 << 2) | (1 << 7));
+
     [Header("Stamina (Role-Independent)")]
     [Tooltip("매달려 있거나 등반 이동 시 초당 스태미나 소모량 (방향/각도 무관 동일)")]
     [Min(0f)] public float climbStaminaDrain = 20f;

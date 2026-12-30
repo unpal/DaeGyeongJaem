@@ -128,13 +128,24 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0ab7bf48dcd46d240a88904eed297b31, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  countSources: 2
+  countSources: 4
   whistleClip: {fileID: 0}
   walkClip: {fileID: 0}
   runClip: {fileID: 0}
   jumpClip: {fileID: 0}
   landClip: {fileID: 0}
   climbClip: {fileID: 0}
+  fallbackClip: {fileID: 8300000, guid: 67c180cea029b1a0f823e5c8eec0f18f, type: 3}
+  walkVolume: 0.45
+  runVolume: 0.85
+  landVolume: 1
+  climbVolume: 0.55
+  walkPitch: 0.95
+  runPitch: 1.15
+  landPitch: 0.8
+  climbPitch: 1.2
+  audioMaxDistance: 30
+  exposureConfig: {fileID: 11400000, guid: 8c5a1e3d6f9b4c40ae7d3f1b5c904e33, type: 2}
 --- !u!114 &5997651382988697563
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -589,8 +600,11 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   maskMaterial: {fileID: 2100000, guid: d8c5f3a21b944e60ba23c4d5e6f70219, type: 2}
+  enableOpenEyesSlit: 0
   slitHeight: 0.06
   slitWidth: 0.5
+  soundExposureConfig: {fileID: 11400000, guid: 8c5a1e3d6f9b4c40ae7d3f1b5c904e33, type: 2}
+  forceNormalVision: 0
 --- !u!1 &233694190484292132
 GameObject:
   m_ObjectHideFlags: 0

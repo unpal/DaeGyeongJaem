@@ -1,6 +1,7 @@
 using Cinemachine;
 using Fusion;
 using Script.item;
+using Script.sound;
 using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -53,14 +54,17 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
     [Networked] private int RagdollSequence { get; set; }
     [Networked] private Vector3 RagdollInitialVelocity { get; set; }
     [Networked] private Vector3 NetSurfaceNormal { get; set; }
+    [Networked] public NetworkBool IsCrouching { get; private set; }
 
     public StateMachine statemachine => (Object != null && Object.IsValid) ? NetState : stateMachine;
     public PrototypeItemInput ItemInput => itemInput;
-    public bool OpenEyesHeld => itemInput != null && itemInput.OpenEyes.IsPressed();
+    public bool OpenEyesHeld => (_visionMask == null || _visionMask.EnableOpenEyesSlit) &&
+        itemInput != null && itemInput.OpenEyes.IsPressed();
     public bool IsGrounded => _cc != null && _cc.enabled && _cc.isGrounded;
     public bool IsClimbing => statemachine == StateMachine.Wall;
     public bool IsRagdoll => statemachine == StateMachine.Ragdoll;
     public bool IsLunging => _lungeRemaining > 0f;
+    public bool IsCrouchActive => Object != null && Object.IsValid && IsCrouching;
 
     private CharacterController _cc;
     private NetworkTransform _networkTransform;
@@ -68,12 +72,23 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
     private PlayerGameState _gameState;
     private PlayerRagdoll _ragdoll;
     private FallDamage _fallDamage;
+    private PlayerNoise _playerNoise;
+    private SeekerVisionMask _visionMask;
     private ClimbingConfig _runtimeFallbackConfig;
+    private float _movementAudioTimer;
 
     private RawInput _rawInput;
     private RawInput.PlayerActions _playerActions;
     private InputAction _sprintAction;
+    private InputAction _crouchAction;
     private PrototypeItemInput itemInput;
+    private bool _crouchToggleState;
+    private float _standingCcHeight = 3.6f;
+    private Vector3 _standingCcCenter = new Vector3(0f, 1.8f, 0f);
+    private Vector3 _standingAnimatorScale = Vector3.one;
+    private bool _hasStandingVisualCache;
+    private bool _hasCrouchingAnimParam;
+    private float _crouchBlend;
 
     private Vector2 _moveInput;
     private Vector2 _mouseDelta;
@@ -113,6 +128,13 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         return _fallDamage;
     }
 
+    private PlayerNoise ResolvePlayerNoise()
+    {
+        if (_playerNoise == null)
+            _playerNoise = GetComponent<PlayerNoise>();
+        return _playerNoise;
+    }
+
     private ClimbingConfig GetConfig()
     {
         if (config != null)
@@ -136,11 +158,14 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         _gameState = GetComponent<PlayerGameState>();
         _ragdoll = GetComponent<PlayerRagdoll>();
         _fallDamage = GetComponent<FallDamage>();
+        _playerNoise = GetComponent<PlayerNoise>();
+        _visionMask = GetComponent<SeekerVisionMask>();
 
         if (_playerInventory == null)
             _playerInventory = GetComponent<PlayerInventory>();
 
         ResolveAnimatorAndHead();
+        CacheStandingDimensions();
 
         if (Object.HasInputAuthority)
         {
@@ -153,10 +178,17 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             _sprintAction.AddBinding("<Gamepad>/leftStickPress");
             _sprintAction.Enable();
 
+            _crouchAction = new InputAction("CrouchCtrl", InputActionType.Button, "<Keyboard>/leftCtrl");
+            _crouchAction.AddBinding("<Keyboard>/rightCtrl");
+            _crouchAction.AddBinding("<Gamepad>/buttonEast");
+            _crouchAction.Enable();
+
             itemInput = new PrototypeItemInput();
 
-            if (GetComponent<SeekerVisionMask>() == null)
-                gameObject.AddComponent<SeekerVisionMask>();
+            if (_visionMask == null)
+                _visionMask = GetComponent<SeekerVisionMask>();
+            if (_visionMask == null)
+                _visionMask = gameObject.AddComponent<SeekerVisionMask>();
 
             if (cam == null)
             {
@@ -199,7 +231,12 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         {
             NetState = StateMachine.Floor;
             NetSurfaceNormal = Vector3.up;
+            IsCrouching = false;
         }
+
+        _crouchToggleState = false;
+        _crouchBlend = 0f;
+        ApplyCrouchDimensions(0f);
 
         _ragdoll?.SetRagdollEnabled(false);
         _localRagdollApplied = false;
@@ -238,6 +275,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
     {
         _rawInput?.Dispose();
         _sprintAction?.Dispose();
+        _crouchAction?.Dispose();
         itemInput?.Dispose();
 
         if (camPivot != null && camPivot != transform && Object != null && Object.HasInputAuthority)
@@ -252,6 +290,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         if (_rawInput != null)
             _playerActions.Enable();
         _sprintAction?.Enable();
+        _crouchAction?.Enable();
     }
 
     private void OnDisable()
@@ -259,11 +298,13 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         if (_rawInput != null)
             _playerActions.Disable();
         _sprintAction?.Disable();
+        _crouchAction?.Disable();
         itemInput?.SetRole(false, true);
 
         _moveInput = Vector2.zero;
         _jumpPressed = false;
         _attackPressed = false;
+        _crouchToggleState = false;
     }
 
     public NetworkInputData GetNetworkInput()
@@ -301,6 +342,11 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         data.Buttons.Set((int)PlayerButtons.UseItem, !isSeeker && selectedSlot >= 0 && itemInput != null && itemInput.Use.IsPressed());
         data.Buttons.Set((int)PlayerButtons.Sprint, _sprintAction != null && _sprintAction.IsPressed());
 
+        bool crouchInput = !isSeeker && (GetConfig().crouchToggle
+            ? _crouchToggleState
+            : (_crouchAction != null && _crouchAction.IsPressed()));
+        data.Buttons.Set((int)PlayerButtons.Crouch, crouchInput);
+
         return data;
     }
 
@@ -330,6 +376,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         {
             NetState = StateMachine.Floor;
             NetSurfaceNormal = Vector3.up;
+            IsCrouching = false;
             JumpWasPressed = false;
             UseItemWasPressed = false;
             DropWasPressed = ThrowWasPressed = false;
@@ -340,6 +387,12 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         _ragdoll?.SetRagdollEnabled(false);
         _localRagdollApplied = false;
         _appliedRagdollSequence = Object != null && Object.IsValid ? RagdollSequence : 0;
+        _crouchToggleState = false;
+        _crouchBlend = 0f;
+        ApplyCrouchDimensions(0f);
+        StopMovementSounds();
+        _playerNoise?.ResetForNextRound();
+        SoundExposureSystem.ResetForNewRound();
 
         TeleportCharacter(position, rotation);
         ResetAnimatorBools();
@@ -361,6 +414,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         {
             NetState = StateMachine.Floor;
             NetSurfaceNormal = Vector3.up;
+            IsCrouching = false;
             JumpWasPressed = false;
             UseItemWasPressed = false;
             DropWasPressed = ThrowWasPressed = false;
@@ -371,6 +425,10 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         _ragdoll?.SetRagdollEnabled(false);
         _localRagdollApplied = false;
         _appliedRagdollSequence = Object != null && Object.IsValid ? RagdollSequence : 0;
+        _crouchToggleState = false;
+        _crouchBlend = 0f;
+        ApplyCrouchDimensions(0f);
+        StopMovementSounds();
 
         if (_cc != null)
             _cc.enabled = _gameState == null || _gameState.IsInPlayground;
@@ -411,6 +469,11 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
 
         if (_gameState == null || !_gameState.CanMove)
         {
+            if (IsCrouching)
+                IsCrouching = false;
+
+            StopMovementSounds();
+
             if (NetState == StateMachine.Wall)
             {
                 ExitWallToFloor(trackFallForRagdoll: false);
@@ -512,18 +575,32 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             _surfaceNormal = NetSurfaceNormal.normalized;
 
         SyncLocalRagdollPresentation();
+        UpdateCrouchPresentation(Time.deltaTime);
     }
 
     private void Update()
     {
-        if (Object == null || !Object.HasInputAuthority || _playerInventory == null)
+        if (Object == null || !Object.HasInputAuthority)
             return;
 
         bool blocked = Cursor.visible || PrototypeSettingsPanel.IsOpen;
         itemInput?.SetRole(_gameState != null && _gameState.IsSeeker, blocked);
         if (blocked || (_gameState != null && !_gameState.CanMove)) return;
 
-        if (_gameState != null && _gameState.IsSeeker)
+        bool isSeeker = _gameState != null && _gameState.IsSeeker;
+        if (isSeeker)
+        {
+            _crouchToggleState = false;
+        }
+        else if (GetConfig().crouchToggle && _crouchAction != null && _crouchAction.WasPressedThisFrame())
+        {
+            _crouchToggleState = !_crouchToggleState;
+        }
+
+        if (_playerInventory == null)
+            return;
+
+        if (isSeeker)
         {
             if (_playerInventory.SelectedSlot != -1)
                 _playerInventory.SwitchInventory(-1);
@@ -565,7 +642,8 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         if (headTransform != null)
             return headTransform.position + transform.TransformDirection(cameraEyeOffset);
 
-        return transform.position + Vector3.up * 1.5f;
+        float eyeHeight = 1.5f * Mathf.Lerp(1f, GetConfig().crouchHeightRatio, _crouchBlend);
+        return transform.position + Vector3.up * eyeHeight;
     }
 
     private void FloorMove(NetworkInputData data, float dt)
@@ -576,6 +654,8 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             _cc.enabled = true;
 
         bool wasGrounded = _cc != null && _cc.isGrounded;
+        bool isSeeker = _gameState != null && _gameState.IsSeeker;
+        bool wantsCrouch = !isSeeker && _recoverLockTimer <= 0f && data.Buttons.IsSet(PlayerButtons.Crouch);
         bool jumped = false;
 
         if (wasGrounded)
@@ -585,8 +665,10 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             if (_recoverLockTimer <= 0f &&
                 data.Buttons.IsSet(PlayerButtons.Jump) &&
                 !JumpWasPressed &&
+                (!IsCrouching || CanStandUp(cfg)) &&
                 SpendStamina(cfg.jumpStaminaCost))
             {
+                IsCrouching = false;
                 _verticalVelocity = cfg.jumpSpeed;
                 jumped = true;
                 SetAnimBool("Jump", true);
@@ -603,6 +685,21 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             SetAnimBool("Jump", true);
         }
 
+        if (isSeeker || !wasGrounded || jumped)
+        {
+            IsCrouching = false;
+        }
+        else if (wantsCrouch)
+        {
+            IsCrouching = true;
+        }
+        else if (IsCrouching && CanStandUp(cfg))
+        {
+            IsCrouching = false;
+        }
+
+        UpdateCrouchColliderHeight(cfg, dt);
+
         Quaternion yawRotation = Quaternion.Euler(0f, _yaw, 0f);
         Vector3 forward = yawRotation * Vector3.forward;
         Vector3 right = yawRotation * Vector3.right;
@@ -612,7 +709,9 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         if (moveDirection.sqrMagnitude > 1f)
             moveDirection.Normalize();
 
-        bool tryingToSprint = _recoverLockTimer <= 0f &&
+        bool crouching = IsCrouching;
+        bool tryingToSprint = !crouching &&
+            _recoverLockTimer <= 0f &&
             data.Buttons.IsSet(PlayerButtons.Sprint) &&
             rawMove.sqrMagnitude > 0.01f;
 
@@ -620,18 +719,24 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             _condition.CanSprint &&
             SpendStamina(cfg.sprintStaminaDrain * dt);
 
-        Vector3 horizontalMove = moveDirection * (sprinting ? cfg.runSpeed : cfg.walkSpeed);
+        float moveSpeed = crouching
+            ? cfg.walkSpeed * cfg.crouchSpeedMultiplier
+            : (sprinting ? cfg.runSpeed : cfg.walkSpeed);
+        Vector3 horizontalMove = moveDirection * moveSpeed;
 
         if (wasGrounded &&
             !jumped &&
             !tryingToSprint &&
             !data.Buttons.IsSet(PlayerButtons.Attack) &&
-            !(_gameState != null && _gameState.IsSeeker && data.Buttons.IsSet(PlayerButtons.OpenEyes)))
+            !(isSeeker && data.Buttons.IsSet(PlayerButtons.OpenEyes)))
         {
             _condition.RecoverStamina(cfg.groundStaminaRecoverRate * dt);
         }
 
         SetAnimBool("Climbing", false);
+        if (_hasCrouchingAnimParam)
+            SetAnimBool("Crouching", crouching);
+
         if (horizontalMove.sqrMagnitude > 0.001f)
         {
             SetAnimBool("Walking", true);
@@ -642,6 +747,8 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             SetAnimBool("Walking", false);
             SetAnimBool("Running", false);
         }
+
+        UpdateFloorMovementSound(wasGrounded, horizontalMove.sqrMagnitude > 0.001f, crouching, sprinting, dt);
 
         Vector3 velocity = horizontalMove;
         velocity.y = _verticalVelocity;
@@ -709,6 +816,9 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         NetSurfaceNormal = _surfaceNormal;
         NetState = StateMachine.Wall;
         stateMachine = StateMachine.Wall;
+        IsCrouching = false;
+        _crouchBlend = 0f;
+        ApplyCrouchDimensions(0f);
 
         _verticalVelocity = 0f;
         _lungeRemaining = 0f;
@@ -845,6 +955,8 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         if (_cc != null && _cc.enabled)
             _cc.Move((tangentMove + pullMove) * dt);
 
+        UpdateClimbMovementSound(isLunging || rawMove.sqrMagnitude > 0.01f, dt);
+
         if (!isLunging && rawMove.y < -0.1f && _cc != null && _cc.enabled && _cc.isGrounded)
         {
             ExitWallToFloor(trackFallForRagdoll: false);
@@ -976,6 +1088,10 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
     {
         NetState = StateMachine.Ragdoll;
         stateMachine = StateMachine.Ragdoll;
+        IsCrouching = false;
+        _crouchBlend = 0f;
+        ApplyCrouchDimensions(0f);
+        StopMovementSounds();
         RagdollInitialVelocity = initialVelocity;
         RagdollSequence++;
 
@@ -1108,6 +1224,8 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         {
             if (!_localRagdollApplied || _appliedRagdollSequence != RagdollSequence)
             {
+                _crouchBlend = 0f;
+                ApplyCrouchDimensions(0f);
                 _ragdoll?.SetRagdollEnabled(true, RagdollInitialVelocity);
                 if (_cc != null && _ragdoll != null && _ragdoll.HasValidRig)
                     _cc.enabled = false;
@@ -1258,6 +1376,203 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         SetAnimBool("Walking", false);
         SetAnimBool("Running", false);
         SetAnimBool("Jump", false);
+        if (_hasCrouchingAnimParam)
+            SetAnimBool("Crouching", false);
+    }
+
+    private void CacheStandingDimensions()
+    {
+        if (_cc != null)
+        {
+            _standingCcHeight = _cc.height;
+            _standingCcCenter = _cc.center;
+        }
+
+        if (animator != null)
+        {
+            _standingAnimatorScale = animator.transform.localScale;
+            _hasStandingVisualCache = true;
+            _hasCrouchingAnimParam = HasAnimatorBoolParameter(animator, "Crouching");
+        }
+    }
+
+    private static bool HasAnimatorBoolParameter(Animator targetAnimator, string paramName)
+    {
+        if (targetAnimator == null || targetAnimator.runtimeAnimatorController == null)
+            return false;
+
+        foreach (AnimatorControllerParameter param in targetAnimator.parameters)
+        {
+            if (param.type == AnimatorControllerParameterType.Bool && param.name == paramName)
+                return true;
+        }
+
+        return false;
+    }
+
+    private bool CanStandUp(ClimbingConfig cfg)
+    {
+        if (_cc == null)
+            return true;
+
+        float scaleY = Mathf.Max(Mathf.Abs(transform.lossyScale.y), 0.1f);
+        float scaleXZ = Mathf.Max(Mathf.Abs(transform.lossyScale.x), 0.1f);
+        float radius = _cc.radius * scaleXZ * 0.9f;
+        float standingWorldHeight = _standingCcHeight * scaleY;
+        float currentWorldHeight = _cc.height * scaleY;
+
+        if (standingWorldHeight <= currentWorldHeight + 0.02f)
+            return true;
+
+        Vector3 bottom = transform.position + Vector3.up * (currentWorldHeight - radius);
+        Vector3 top = transform.position + Vector3.up * Mathf.Max(currentWorldHeight, standingWorldHeight - radius);
+
+        int count = Physics.OverlapCapsuleNonAlloc(
+            bottom,
+            top,
+            radius,
+            _overlapScratch,
+            cfg.crouchStandCheckLayers,
+            QueryTriggerInteraction.Ignore);
+
+        for (int i = 0; i < count; i++)
+        {
+            Collider col = _overlapScratch[i];
+            if (col == null || col.transform.IsChildOf(transform))
+                continue;
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private void UpdateCrouchColliderHeight(ClimbingConfig cfg, float dt)
+    {
+        float target = IsCrouching && NetState == StateMachine.Floor ? 1f : 0f;
+        float step = 1f - Mathf.Exp(-Mathf.Max(1f, cfg.crouchTransitionSpeed) * dt);
+        _crouchBlend = Mathf.MoveTowards(_crouchBlend, target, Mathf.Max(step, dt * 4f));
+        ApplyCrouchDimensions(_crouchBlend);
+    }
+
+    private void UpdateCrouchPresentation(float dt)
+    {
+        ClimbingConfig cfg = GetConfig();
+        float target = IsCrouching && NetState == StateMachine.Floor ? 1f : 0f;
+        float blend = 1f - Mathf.Exp(-Mathf.Max(1f, cfg.crouchTransitionSpeed) * dt);
+        _crouchBlend = Mathf.Lerp(_crouchBlend, target, blend);
+        if (Mathf.Abs(_crouchBlend - target) < 0.002f)
+            _crouchBlend = target;
+
+        ApplyCrouchDimensions(_crouchBlend);
+        if (_hasCrouchingAnimParam)
+            SetAnimBool("Crouching", target > 0.5f);
+    }
+
+    private void ApplyCrouchDimensions(float blend)
+    {
+        ClimbingConfig cfg = GetConfig();
+
+        if (_cc != null && !IsRagdoll)
+        {
+            float targetHeight = Mathf.Lerp(_standingCcHeight, _standingCcHeight * cfg.crouchHeightRatio, blend);
+            _cc.height = targetHeight;
+            _cc.center = new Vector3(_standingCcCenter.x, targetHeight * 0.5f, _standingCcCenter.z);
+        }
+
+        if (_hasStandingVisualCache && animator != null && !IsRagdoll)
+        {
+            float scaleY = _standingAnimatorScale.y * Mathf.Lerp(1f, cfg.crouchVisualScaleY, blend);
+            animator.transform.localScale = new Vector3(_standingAnimatorScale.x, scaleY, _standingAnimatorScale.z);
+        }
+    }
+
+    private void UpdateFloorMovementSound(bool isGrounded, bool isMoving, bool isCrouching, bool isSprinting, float dt)
+    {
+        PlayerNoise noise = ResolvePlayerNoise();
+        SoundExposureConfig soundCfg = SoundExposureSystem.Config;
+
+        bool emitRun = isGrounded && isMoving && !isCrouching && isSprinting;
+        bool emitWalk = isGrounded && isMoving && !isCrouching && !isSprinting;
+
+        if (noise != null)
+        {
+            noise.SetContinuousSound(SoundSourceCategory.Climb, false, 0f);
+            noise.SetContinuousSound(SoundSourceCategory.Run, emitRun, soundCfg.runMaxDistance);
+            noise.SetContinuousSound(SoundSourceCategory.Walk, emitWalk, soundCfg.walkMaxDistance);
+        }
+        else if (_gameState == null || !_gameState.IsSeeker)
+        {
+            SoundExposureSystem.ReportSound(transform.position, SoundExposureType.Continuous, 0f, transform, nameof(SoundSourceCategory.Climb), false, SoundSourceCategory.Climb);
+            SoundExposureSystem.ReportSound(transform.position, SoundExposureType.Continuous, soundCfg.runMaxDistance, transform, nameof(SoundSourceCategory.Run), emitRun, SoundSourceCategory.Run);
+            SoundExposureSystem.ReportSound(transform.position, SoundExposureType.Continuous, soundCfg.walkMaxDistance, transform, nameof(SoundSourceCategory.Walk), emitWalk, SoundSourceCategory.Walk);
+        }
+
+        if (emitRun || emitWalk)
+        {
+            _movementAudioTimer -= dt;
+            if (_movementAudioTimer <= 0f)
+            {
+                _movementAudioTimer = emitRun ? soundCfg.runAudioInterval : soundCfg.walkAudioInterval;
+                noise?.PlayActionAudio(emitRun ? Vpx.Run : Vpx.Walk);
+            }
+        }
+        else
+        {
+            _movementAudioTimer = 0f;
+        }
+    }
+
+    private void UpdateClimbMovementSound(bool isMovingOnWall, float dt)
+    {
+        PlayerNoise noise = ResolvePlayerNoise();
+        SoundExposureConfig soundCfg = SoundExposureSystem.Config;
+        bool emitClimb = !soundCfg.climbSoundRequiresMovement || isMovingOnWall;
+
+        if (noise != null)
+        {
+            noise.SetContinuousSound(SoundSourceCategory.Walk, false, 0f);
+            noise.SetContinuousSound(SoundSourceCategory.Run, false, 0f);
+            noise.SetContinuousSound(SoundSourceCategory.Climb, emitClimb, soundCfg.climbMaxDistance);
+        }
+        else if (_gameState == null || !_gameState.IsSeeker)
+        {
+            SoundExposureSystem.ReportSound(transform.position, SoundExposureType.Continuous, 0f, transform, nameof(SoundSourceCategory.Walk), false, SoundSourceCategory.Walk);
+            SoundExposureSystem.ReportSound(transform.position, SoundExposureType.Continuous, 0f, transform, nameof(SoundSourceCategory.Run), false, SoundSourceCategory.Run);
+            SoundExposureSystem.ReportSound(transform.position, SoundExposureType.Continuous, soundCfg.climbMaxDistance, transform, nameof(SoundSourceCategory.Climb), emitClimb, SoundSourceCategory.Climb);
+        }
+
+        if (emitClimb)
+        {
+            _movementAudioTimer -= dt;
+            if (_movementAudioTimer <= 0f)
+            {
+                _movementAudioTimer = soundCfg.climbAudioInterval;
+                noise?.PlayActionAudio(Vpx.Climb);
+            }
+        }
+        else
+        {
+            _movementAudioTimer = 0f;
+        }
+    }
+
+    private void StopMovementSounds()
+    {
+        _movementAudioTimer = 0f;
+        PlayerNoise noise = ResolvePlayerNoise();
+        if (noise != null)
+        {
+            noise.SetContinuousSound(SoundSourceCategory.Walk, false, 0f);
+            noise.SetContinuousSound(SoundSourceCategory.Run, false, 0f);
+            noise.SetContinuousSound(SoundSourceCategory.Climb, false, 0f);
+        }
+        else
+        {
+            SoundExposureSystem.StopSound(transform, nameof(SoundSourceCategory.Walk), SoundSourceCategory.Walk);
+            SoundExposureSystem.StopSound(transform, nameof(SoundSourceCategory.Run), SoundSourceCategory.Run);
+            SoundExposureSystem.StopSound(transform, nameof(SoundSourceCategory.Climb), SoundSourceCategory.Climb);
+        }
     }
 
     public void OnMove(InputAction.CallbackContext context)

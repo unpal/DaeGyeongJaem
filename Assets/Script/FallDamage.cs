@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using Fusion;
+using Script.sound;
 using UnityEngine;
 
 public class FallDamage : MonoBehaviour
@@ -11,6 +12,7 @@ public class FallDamage : MonoBehaviour
     private NetworkCharacterController controller;
     private CharacterController characterController;
     private Un playerMovement;
+    private PlayerNoise playerNoise;
 
     [Header("Fall Damage")]
     [SerializeField] private ClimbingConfig climbingConfig;
@@ -34,6 +36,7 @@ public class FallDamage : MonoBehaviour
         controller = GetComponent<NetworkCharacterController>();
         characterController = GetComponent<CharacterController>();
         playerMovement = GetComponent<Un>();
+        playerNoise = GetComponent<PlayerNoise>();
         highestPoint = transform.position.y;
     }
 
@@ -121,6 +124,7 @@ public class FallDamage : MonoBehaviour
     private void ApplyFallDamage(float fallDistance, bool isRagdoll)
     {
         LastFallDistance = Mathf.Max(0f, fallDistance);
+        EmitFallSoundIfNeeded(LastFallDistance);
         GetEffectiveSettings(out float effectiveSafeHeight, out float effectiveDamagePerMeter, out float ragdollMultiplier);
 
         if (fallDistance > effectiveSafeHeight)
@@ -197,5 +201,39 @@ public class FallDamage : MonoBehaviour
         ragdollDamageApplied = false;
         LastFallDistance = 0f;
         LastFallDamage = 0f;
+    }
+
+    private void EmitFallSoundIfNeeded(float fallDistance)
+    {
+        if (gameState != null && gameState.IsSeeker)
+            return;
+
+        SoundExposureConfig soundCfg = SoundExposureSystem.Config;
+        if (fallDistance < soundCfg.fallSoundMinHeight)
+            return;
+
+        if (playerNoise == null)
+            playerNoise = GetComponent<PlayerNoise>();
+
+        if (playerNoise != null)
+        {
+            playerNoise.EmitInstantSound(
+                transform.position,
+                soundCfg.fallMaxDistance,
+                SoundSourceCategory.Fall,
+                playAudio: true,
+                audioType: Vpx.Land);
+        }
+        else
+        {
+            SoundExposureSystem.ReportSound(
+                transform.position,
+                SoundExposureType.Instant,
+                soundCfg.fallMaxDistance,
+                followTarget: transform,
+                sourceId: nameof(SoundSourceCategory.Fall),
+                isActive: true,
+                category: SoundSourceCategory.Fall);
+        }
     }
 }

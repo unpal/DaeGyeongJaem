@@ -32,18 +32,32 @@ public class PortalManager : NetworkBehaviour
     [Rpc(RpcSources.StateAuthority,RpcTargets.All)]
     public void RpcPortalActive(int i)
     {
-        portals[i].SetActive(true);
+        if (portals != null && i >= 0 && i < portals.Count && portals[i] != null)
+            portals[i].SetActive(true);
+
+        SoundExposureSystem.NotifyPortalOpened();
     }
+
     [Rpc(RpcSources.StateAuthority,RpcTargets.All)]
     public void RpcDeactivateAllPortals()
     {
-        if (portals == null)
-            return;
-
-        foreach (GameObject portal in portals)
+        if (portals != null)
         {
-            if (portal != null)
-                portal.SetActive(false);
+            foreach (GameObject portal in portals)
+            {
+                if (portal != null)
+                    portal.SetActive(false);
+            }
         }
+
+        SoundExposureSystem.NotifyPortalClosed();
+    }
+
+    /// <summary>
+    /// 민현 님의 외부 포탈 열림 트리거(예: 버튼 완료)에서 호출할 수 있는 공용 신호.
+    /// </summary>
+    public void NotifyPortalOpenedSignal()
+    {
+        SoundExposureSystem.NotifyPortalOpened();
     }
 }

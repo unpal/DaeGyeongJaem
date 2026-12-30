@@ -17,6 +17,14 @@ MonoBehaviour:
   jumpSpeed: 6.5
   gravity: 16
   groundedStickVelocity: -2
+  crouchSpeedMultiplier: 0.1
+  crouchToggle: 1
+  crouchHeightRatio: 0.95
+  crouchVisualScaleY: 0.4
+  crouchTransitionSpeed: 12
+  crouchStandCheckLayers:
+    serializedVersion: 2
+    m_Bits: 371
   climbStaminaDrain: 20
   sprintStaminaDrain: 15
   jumpStaminaCost: 10
@@ -35,7 +43,7 @@ MonoBehaviour:
   maxWallAngleFromUp: 150
   climbableLayers:
     serializedVersion: 2
-    m_Bits: 4294967163
+    m_Bits: 371
   climbRegrabCooldown: 0.2
   enableAutoMantle: 1
   mantleRayUpOffset: 1.6
@@ -51,7 +59,7 @@ MonoBehaviour:
   ragdollGroundCheckDistance: 0.65
   ragdollGroundLayers:
     serializedVersion: 2
-    m_Bits: 4294967163
+    m_Bits: 371
   standUpRecoverDelay: 0.15
   lungeStaminaCost: 25
   lungeUpwardImpulse: 10
