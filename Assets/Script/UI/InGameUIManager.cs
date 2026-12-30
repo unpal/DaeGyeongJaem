@@ -97,6 +97,99 @@ namespace Script.UI
 
         public bool IsMicMuted { get; private set; }
 
+        private TMP_Text objectiveText;
+        private readonly TMP_Text[] markers = new TMP_Text[RoundRules.ButtonCount];
+
+        public void UpdateObjectives(PortalManager objectives, PlayerGameState state, PlayerCondition condition)
+        {
+            bool playing = objectives != null && objectives.Object != null && objectives.Object.IsValid &&
+                state != null && state.IsInPlayground;
+            if (!playing)
+            {
+                if (objectiveText != null) objectiveText.enabled = false;
+                foreach (var label in markers)
+                    if (label != null) label.enabled = false;
+                return;
+            }
+
+            if (objectiveText == null)
+                objectiveText = CreateLabel("Round objective", new Vector2(0.5f, 0.89f), 24);
+            objectiveText.enabled = true;
+            int pressed = 0;
+            Camera camera = Camera.main;
+            for (int i = 0; i < markers.Length; i++)
+            {
+                if (objectives.IsPressed(i)) pressed++;
+                bool portal = objectives.IsOpen && i == 0;
+                bool signal = objectives.Revealing && !objectives.IsPressed(i);
+                if (camera == null || state.IsSeeker || !(portal || signal))
+                {
+                    if (markers[i] != null) markers[i].enabled = false;
+                    continue;
+                }
+
+                Vector3 target = portal ? objectives.PortalPosition : objectives.ButtonPosition(i) + Vector3.up * 1.5f;
+                var screen = camera.WorldToViewportPoint(target);
+                Vector2 offset = new Vector2(screen.x - 0.5f, screen.y - 0.5f);
+                if (screen.z <= 0)
+                {
+                    offset = -offset.normalized;
+                    if (offset == Vector2.zero) offset = Vector2.down;
+                }
+                float limit = Mathf.Max(Mathf.Abs(offset.x) / 0.43f, Mathf.Abs(offset.y) / 0.36f);
+                Vector2 anchor = Vector2.one * 0.5f + offset / Mathf.Max(1f, limit);
+                if (markers[i] == null) markers[i] = CreateLabel($"Objective {i + 1}", anchor, 20);
+                var label = markers[i];
+                label.enabled = true;
+                label.rectTransform.anchorMin = label.rectTransform.anchorMax = anchor;
+                label.color = portal ? new Color(0.4f, 1f, 0.9f) : new Color(1f, 0.8f, 0.25f);
+                int meters = Mathf.RoundToInt(Vector3.Distance(target, state.transform.position));
+                label.text = portal ? $"포탈  {meters}m" : $"버튼 {i + 1}  {meters}m";
+            }
+
+            string status = objectives.IsOpen
+                ? $"탈출 제한시간  {Clock(objectives.EscapeTimer.RemainingTime(state.Runner))}"
+                : $"버튼  {pressed} / {RoundRules.ButtonCount}";
+            if (state.IsDowned)
+                status += $"\n사망까지  {Clock(state.DeathTimer.RemainingTime(state.Runner))}";
+            else if (condition != null && !state.IsSeeker)
+            {
+                if (state.IsProtected)
+                    status += $"\n무적  {Clock(state.ProtectionTimer.RemainingTime(state.Runner))}";
+                if (condition.ButtonTarget != 0)
+                    status += $"\n[E] 버튼 {condition.ButtonTarget} 작동 중  {condition.ButtonProgress:P0}";
+                else if (condition.ReviveTarget != null)
+                    status += $"\n[E] 소생 중  {condition.ReviveProgress:P0}";
+                else if (condition.HasNearbyReviveTarget())
+                    status += "\n[E] 10초 길게 눌러 소생";
+                else if (objectives.NearbyButton(state.transform.position) != 0)
+                    status += "\n[E] 7초 길게 눌러 작동";
+            }
+            objectiveText.text = status;
+        }
+
+        private static string Clock(float? time)
+        {
+            int seconds = Mathf.Max(0, Mathf.CeilToInt(time ?? 0f));
+            return $"{seconds / 60:00}:{seconds % 60:00}";
+        }
+
+        private TMP_Text CreateLabel(string labelName, Vector2 anchor, int size)
+        {
+            var label = new GameObject(labelName, typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+            label.transform.SetParent(transform, false);
+            if (itemKeyGuideText != null) label.font = itemKeyGuideText.font;
+            label.raycastTarget = false;
+            label.alignment = TextAlignmentOptions.Center;
+            label.fontSize = size;
+            label.outlineColor = Color.black;
+            label.outlineWidth = 0.2f;
+            label.rectTransform.anchorMin = label.rectTransform.anchorMax = anchor;
+            label.rectTransform.sizeDelta = new Vector2(500f, 100f);
+            label.rectTransform.anchoredPosition = Vector2.zero;
+            return label;
+        }
+
         private void Awake()
         {
             if (Instance == null)

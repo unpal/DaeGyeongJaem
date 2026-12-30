@@ -241,7 +241,7 @@ public class PrototypeRoundManager : NetworkBehaviour
         foreach (PlayerRef playerRef in Runner.ActivePlayers)
         {
             PlayerGameState state = GetPlayerState(playerRef);
-            if (state != null && !state.IsSeeker && state.IsInPlayground && !state.IsDowned)
+            if (state != null && !state.IsSeeker && state.IsInPlayground)
                 return;
         }
 

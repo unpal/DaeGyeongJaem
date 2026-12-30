@@ -1,5 +1,4 @@
 using Fusion;
-using Script.UI;
 using UnityEngine;
 
 [DisallowMultipleComponent]
@@ -27,14 +26,15 @@ public class PlayerCondition : NetworkBehaviour
     [SerializeField, Min(0f)] private float eyeStaminaDrain = 15f;
 
     [Header("Revive")]
-    [SerializeField, Min(0.1f)] private float reviveDuration = 10f;
+    [SerializeField, Min(0.1f)] private float reviveDuration = RoundRules.ReviveSeconds;
     [SerializeField, Min(0.1f)] private float reviveDistance = 2.5f;
     [SerializeField, Range(0.01f, 1f)] private float reviveStaminaRatio = 0.3f;
 
     [Networked] public NetworkBool EyesOpen { get; private set; }
     [Networked] public int ReviveItemCount { get; private set; }
     [Networked] public NetworkObject ReviveTarget { get; private set; }
-    [Networked] public float ReviveElapsed { get; private set; }
+    [Networked] public int ButtonTarget { get; private set; } // 0 = 없음, 1~4 = 버튼 번호
+    [Networked] private TickTimer HoldTimer { get; set; }
     [Networked] private NetworkBool ReviveNeedsRelease { get; set; }
     [Networked] private NetworkBool EyesNeedRelease { get; set; }
 
@@ -55,12 +55,16 @@ public class PlayerCondition : NetworkBehaviour
 
     public float BaseMaxStamina => Mathf.Max(0f, baseMaxStamina);
     public float CurrentMaxStamina => Mathf.Clamp(
-        BaseMaxStamina - (IsDamageImmune ? 0f : PermanentDamage + TemporaryDamage),
+        BaseMaxStamina - (playerGameState != null && playerGameState.IsSeeker ? 0f : PermanentDamage + TemporaryDamage),
         0f,
         BaseMaxStamina);
     public bool CanSprint => SprintLockRemaining <= 0f;
-    private bool IsDamageImmune => playerGameState != null && playerGameState.IsSeeker;
-    public float ReviveProgress => Mathf.Clamp01(ReviveElapsed / reviveDuration);
+    public float SprintMultiplier => RoundRules.SprintMultiplier(playerGameState.IsSeeker);
+    private bool IsDamageImmune => playerGameState != null && (playerGameState.IsSeeker || playerGameState.IsProtected);
+    public float ReviveProgress => HoldProgress(reviveDuration);
+    public float ButtonProgress => HoldProgress(RoundRules.ButtonSeconds);
+    private float HoldProgress(float duration) =>
+        Mathf.Clamp01(1f - (HoldTimer.RemainingTime(Runner) ?? duration) / duration);
 
     // 기존 Shotgun 코드와 Inspector 데이터 호환을 위해 유지한다.
     public bool isShotGunHit;
@@ -94,7 +98,7 @@ public class PlayerCondition : NetworkBehaviour
 
         bool hasInput = GetInput(out NetworkInputData input);
         UpdateEyes(hasInput && input.Buttons.IsSet(PlayerButtons.OpenEyes), deltaTime);
-        UpdateRevive(input, hasInput, deltaTime);
+        UpdateInteraction(input, hasInput);
 
         if (isShotGunHit)
             isShotGunHit = false;
@@ -118,7 +122,7 @@ public class PlayerCondition : NetworkBehaviour
         if (!Object.HasStateAuthority || !CanUseStamina(amount))
             return false;
 
-        CurrentStamina = Mathf.Max(0f, CurrentStamina - amount);
+        CurrentStamina = Mathf.Max(0f, CurrentStamina - RoundRules.StaminaCost(amount, playerGameState.IsSeeker));
         return true;
     }
 
@@ -371,31 +375,43 @@ public void ApplyTemporaryDamage(float amount)
             return;
 
         ReviveTarget = null;
-        ReviveElapsed = 0f;
+        ButtonTarget = 0;
+        HoldTimer = TickTimer.None;
         ReviveNeedsRelease = true;
-        InGameUIManager.Instance?.CancelRevive();
     }
 
     private bool CanReviveTarget(PlayerCondition target)
     {
         return target != null && target != this && target.Object != null && target.Object.IsValid &&
-            target.Runner == Runner && target.playerGameState.IsDowned &&
-            target.playerGameState.IsInPlayground && !target.playerGameState.IsSeeker &&
+            target.Runner == Runner && target.playerGameState.CanBeRevived &&
             target.BaseMaxStamina > 0f &&
-            (target.transform.position - transform.position).sqrMagnitude <= reviveDistance * reviveDistance;
+            (target.playerGameState.RescuePosition - transform.position).sqrMagnitude <= reviveDistance * reviveDistance;
     }
 
-    private void UpdateRevive(NetworkInputData input, bool hasInput, float deltaTime)
-    {
-        if (!hasInput)
-        {
-            CancelRevive();
-            return;
-        }
+    public bool HasNearbyReviveTarget() => ClosestReviveTarget() != null;
 
-        if (!input.Buttons.IsSet(PlayerButtons.Revive))
+    private NetworkObject ClosestReviveTarget()
+    {
+        NetworkObject closest = null;
+        float closestDistance = float.MaxValue;
+        foreach (PlayerRef player in Runner.ActivePlayers)
         {
-            CancelRevive();
+            if (!Runner.TryGetPlayerObject(player, out var obj) || obj == null || !obj.IsValid) continue;
+            var candidate = obj.GetComponent<PlayerCondition>();
+            if (!CanReviveTarget(candidate)) continue;
+            float distance = (candidate.playerGameState.RescuePosition - transform.position).sqrMagnitude;
+            if (distance >= closestDistance) continue;
+            closestDistance = distance;
+            closest = obj;
+        }
+        return closest;
+    }
+
+    private void UpdateInteraction(NetworkInputData input, bool hasInput)
+    {
+        if (!hasInput || !input.Buttons.IsSet(PlayerButtons.Revive))
+        {
+            if (HoldTimer.IsRunning) CancelRevive();
             ReviveNeedsRelease = false;
             return;
         }
@@ -407,24 +423,34 @@ public void ApplyTemporaryDamage(float amount)
             (movement != null && movement.statemachine != Un.StateMachine.Floor);
 
         if (ReviveNeedsRelease || otherAction || !playerGameState.CanMove ||
-            playerGameState.IsSeeker || ReviveItemCount <= 0 || !IsRoundPlaying())
+            playerGameState.IsSeeker || !IsRoundPlaying())
         {
             CancelRevive();
             return;
         }
 
-        // 시작할 때만 가까운 동료를 찾는다. 진행 중에는 대상이 바뀌지 않는다.
-        if (ReviveTarget == null && ReviveElapsed == 0f)
+        PortalManager objectives = gameManager != null ? gameManager.Objectives : null;
+        // 동료 소생을 우선하고, 누르고 있는 동안 다른 대상으로 진행도를 넘기지 않는다.
+        if (!HoldTimer.IsRunning)
         {
-            float closestDistance = float.MaxValue;
-            foreach (PlayerCondition candidate in FindObjectsByType<PlayerCondition>(FindObjectsSortMode.None))
+            ReviveTarget = ClosestReviveTarget();
+
+            if (ReviveTarget == null && objectives != null)
+                ButtonTarget = objectives.NearbyButton(transform.position);
+            if (ReviveTarget == null && ButtonTarget == 0) return;
+            HoldTimer = TickTimer.CreateFromSeconds(Runner, ButtonTarget == 0 ? reviveDuration : RoundRules.ButtonSeconds);
+        }
+
+        if (ButtonTarget != 0)
+        {
+            if (objectives == null || objectives.NearbyButton(transform.position) != ButtonTarget)
+                CancelRevive();
+            else if (HoldTimer.Expired(Runner))
             {
-                if (!CanReviveTarget(candidate)) continue;
-                float distance = (candidate.transform.position - transform.position).sqrMagnitude;
-                if (distance >= closestDistance) continue;
-                closestDistance = distance;
-                ReviveTarget = candidate.Object;
+                objectives.ActivateButton(ButtonTarget);
+                CancelRevive();
             }
+            return;
         }
 
         PlayerCondition target = ReviveTarget != null && ReviveTarget.IsValid
@@ -435,20 +461,15 @@ public void ApplyTemporaryDamage(float amount)
             return;
         }
 
-        ReviveElapsed += deltaTime;
-        if (ReviveElapsed < reviveDuration)
-            return;
-
-        if (target.RecoverFromDowned())
-            RemoveReviveItem();
+        if (!HoldTimer.Expired(Runner)) return;
+        target.RecoverFromDowned();
         CancelRevive();
     }
 
-    private bool RecoverFromDowned()
+    private void RecoverFromDowned()
     {
-        if (!Object.HasStateAuthority || !playerGameState.IsDowned ||
-            !playerGameState.IsInPlayground || BaseMaxStamina <= 0f)
-            return false;
+        if (!Object.HasStateAuthority || !playerGameState.CanBeRevived || BaseMaxStamina <= 0f)
+            return;
 
         // 최대치도 같이 복구한다. 영구 피해로 쓰러진 경우에도 소생 가능.
         float restored = BaseMaxStamina * reviveStaminaRatio;
@@ -456,11 +477,11 @@ public void ApplyTemporaryDamage(float amount)
         TemporaryDamage = 0f;
         BurnRemaining = 0f;
         BurnTickAccumulator = 0f;
+        WaterGunAttackRemaining = WaterGunAttackTickAccumulator = 0f;
         RecoveryDelayRemaining = recoverDelay;
         SprintLockRemaining = 0f;
         CurrentStamina = restored;
         playerGameState.Revive();
-        return !playerGameState.IsDowned;
     }
 
     private void ResetVitals()
@@ -469,7 +490,9 @@ public void ApplyTemporaryDamage(float amount)
         EyesNeedRelease = false;
         ReviveItemCount = 0;
         ReviveTarget = null;
-        ReviveElapsed = 0f;
+        ButtonTarget = 0;
+        HoldTimer = TickTimer.None;
+        WaterGunAttackRemaining = WaterGunAttackTickAccumulator = 0f;
         ReviveNeedsRelease = false;
         CurrentStamina = BaseMaxStamina;
         TemporaryDamage = 0f;

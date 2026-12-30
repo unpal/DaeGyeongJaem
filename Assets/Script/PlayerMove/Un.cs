@@ -415,7 +415,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             {
                 ExitWallToFloor(trackFallForRagdoll: false);
             }
-            else if (NetState == StateMachine.Ragdoll && (_gameState == null || _gameState.IsDowned || !_gameState.IsInPlayground))
+            else if (NetState == StateMachine.Ragdoll && (_gameState == null || !_gameState.IsInPlayground))
             {
                 ForceExitRagdollAtCurrentPosition();
             }
@@ -620,7 +620,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             _condition.CanSprint &&
             SpendStamina(cfg.sprintStaminaDrain * dt);
 
-        Vector3 horizontalMove = moveDirection * (sprinting ? cfg.runSpeed : cfg.walkSpeed);
+        Vector3 horizontalMove = moveDirection * (sprinting ? cfg.runSpeed * _condition.SprintMultiplier : cfg.walkSpeed);
 
         if (wasGrounded &&
             !jumped &&
@@ -972,6 +972,26 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         SetAnimBool("Climbing", false);
     }
 
+    public Vector3 RagdollPosition => IsRagdoll && _ragdoll != null && _ragdoll.HasValidRig
+        ? _ragdoll.HipsWorldPosition : transform.position;
+
+    public void EnterDownedRagdoll()
+    {
+        if (!Object.HasStateAuthority) return;
+        if (!IsRagdoll) EnterRagdoll(Vector3.zero);
+        // 기절 도중의 착지는 추가 추락 피해를 주지 않는다.
+        _ragdollImpactReported = true;
+    }
+
+    public void StandUpAfterRevive()
+    {
+        if (!Object.HasStateAuthority || !IsRagdoll) return;
+        Vector3 position = RagdollPosition;
+        if (_ragdoll != null && _ragdoll.HasValidRig)
+            _ragdoll.TryGetSafeStandUpPosition(GetConfig().ragdollGroundLayers, 0.8f, 1.5f, out position);
+        ExitRagdollToFloor(position);
+    }
+
     private void EnterRagdoll(Vector3 initialVelocity)
     {
         NetState = StateMachine.Ragdoll;
@@ -1017,6 +1037,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
                     ? impactPos.y
                     : _ragdoll.HipsWorldPosition.y;
                 ResolveFallDamage()?.ReportRagdollImpact(impactY);
+                if (_gameState.IsDowned) return;
             }
 
             bool slowEnough = _ragdoll.HipsVelocity.sqrMagnitude <= cfg.ragdollSettleSpeed * cfg.ragdollSettleSpeed;
@@ -1047,6 +1068,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             {
                 _ragdollImpactReported = true;
                 ResolveFallDamage()?.ReportRagdollImpact(transform.position.y);
+                if (_gameState.IsDowned) return;
             }
 
             if (_ragdollElapsed >= cfg.ragdollMinDuration && grounded)
@@ -1067,6 +1089,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         {
             _ragdollImpactReported = true;
             ResolveFallDamage()?.ReportRagdollImpact(standUpPosition.y);
+            if (_gameState != null && _gameState.IsDowned) return;
         }
 
         NetState = StateMachine.Floor;

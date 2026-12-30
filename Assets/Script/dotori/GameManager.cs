@@ -20,6 +20,7 @@ public class GameManager : NetworkBehaviour
     [Header("Managers")]
     public PrototypeRoundManager protoRoundManager;
     public SequentialPlayer sequentialPlayer;
+    public PortalManager Objectives => sequentialPlayer != null ? sequentialPlayer.portalManager : null;
 
     private PlayerGameState pendingRoundWinner; // 이번 라운드 1등 탈출자
 
@@ -68,6 +69,23 @@ public class GameManager : NetworkBehaviour
             return;
 
         Phase = RoundPhase.Playing;
+        Objectives?.BeginRound();
+        CheckRoundFinished();
+    }
+
+    public override void FixedUpdateNetwork()
+    {
+        if (!Object.HasStateAuthority || Phase != RoundPhase.Playing || Objectives == null)
+            return;
+        if (Objectives.HasTimedOut || (Objectives.AllButtonsPressed && !Objectives.IsOpen))
+            CheckRoundFinished();
+    }
+
+    private void OpenPortal()
+    {
+        if (Objectives == null || !Objectives.TryOpen()) return;
+        DialogueController.Instance?.RpcShow("PortalSpawn");
+        sequentialPlayer.RpcPlayPortalSpawnSound();
     }
 
     /// <summary>
@@ -76,7 +94,8 @@ public class GameManager : NetworkBehaviour
     public void ReportPlayerEscaped(PlayerGameState player)
     {
         if (!Object.HasStateAuthority || Phase != RoundPhase.Playing || player == null || player.IsSeeker ||
-            !player.IsInPlayground || player.IsDowned)
+            !player.IsInPlayground || player.IsDowned || Objectives == null ||
+            !Objectives.IsOpen || Objectives.HasTimedOut)
             return;
 
         player.MarkEscaped();
@@ -99,7 +118,7 @@ public class GameManager : NetworkBehaviour
     public void ReportPlayerDowned(PlayerGameState player)
     {
         if (!Object.HasStateAuthority || Phase != RoundPhase.Playing || player == null ||
-            player.IsSeeker || !player.IsInPlayground || player.IsDowned)
+            !player.CanBeDowned)
             return;
 
         player.MarkDowned();
@@ -111,7 +130,8 @@ public class GameManager : NetworkBehaviour
     /// </summary>
     public void ReportPlayerDied(PlayerGameState player)
     {
-        if (!Object.HasStateAuthority || Phase != RoundPhase.Playing || player == null || player.IsSeeker || !player.IsInPlayground)
+        if (!Object.HasStateAuthority || Phase != RoundPhase.Playing || player == null ||
+            player.IsSeeker || player.IsProtected || !player.IsInPlayground)
             return;
 
         player.MarkDead();
@@ -133,19 +153,31 @@ public class GameManager : NetworkBehaviour
         if (!Object.HasStateAuthority || Phase != RoundPhase.Playing)
             return;
 
-        PlayerGameState[] players = FindObjectsByType<PlayerGameState>(FindObjectsSortMode.None);
-        if (players.Length == 0)
-            return;
-
-        // 아직 플레이그라운드에서 활동 중인 생존자가 한 명이라도 있으면 진행
-        foreach (PlayerGameState player in players)
+        int active = 0;
+        int downed = 0;
+        bool expired = Objectives != null && Objectives.HasTimedOut;
+        foreach (PlayerRef id in Runner.ActivePlayers)
         {
-            if (!player.IsSeeker && player.IsInPlayground && !player.IsDowned)
-                return;
+            if (!Runner.TryGetPlayerObject(id, out var obj) || obj == null) continue;
+            var player = obj.GetComponent<PlayerGameState>();
+            if (player == null || player.IsSeeker || !player.IsInPlayground) continue;
+            if (player.IsDowned) downed++;
+            else active++;
+            // 제한시간 패배는 무적 여부와 관계없이 잔류한 도망자 전원에게 적용한다.
+            if (expired) player.MarkDead();
         }
 
-        // 활동할 수 있는 도망자가 없으면 종료. 쓰러진 동료만 남아도 종료한다.
-        FinishRound();
+        switch (RoundRules.Evaluate(active, downed, Objectives != null && Objectives.AllButtonsPressed,
+                    Objectives != null && Objectives.IsOpen, expired))
+        {
+            case RoundRules.Action.OpenPortal:
+                OpenPortal();
+                break;
+            case RoundRules.Action.Finish:
+            case RoundRules.Action.Timeout:
+                FinishRound();
+                break;
+        }
     }
 
     private void FinishRound()

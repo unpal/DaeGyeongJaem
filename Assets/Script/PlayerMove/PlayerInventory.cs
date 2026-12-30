@@ -80,7 +80,7 @@ public class PlayerInventory : MonoBehaviour
             return false;
 
         ItemData item = MyItem[slotIndex];
-        // Revive items are consumed only after the existing hold-to-revive completes.
+        // 소생은 E키 기본 상호작용으로 처리한다.
         if (item != null && item.ItemName == "ReviveItem") return false;
         Condition.CancelRevive();
         if (item != null && item.ItemName == ItemData.WaterGunItemName)

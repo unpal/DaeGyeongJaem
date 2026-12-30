@@ -9689,6 +9689,8 @@ MonoBehaviour:
   - {fileID: 759097091}
   - {fileID: 1058347376}
   - {fileID: 708656796}
+  buttonSignal: {fileID: 8300000, guid: b2f4489ba346322a582a1d9b23f4ec29, type: 3}
+  buttonShader: {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
 --- !u!4 &479535481
 Transform:
   m_ObjectHideFlags: 0
@@ -13572,6 +13574,10 @@ PrefabInstance:
       propertyPath: m_Name
       value: ReviveItem (1)
       objectReference: {fileID: 0}
+    - target: {fileID: 100000, guid: 36f53786afc847749c8bb8f5876f6b92, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 400000, guid: 36f53786afc847749c8bb8f5876f6b92, type: 3}
       propertyPath: m_LocalPosition.x
       value: 10.948
@@ -14038,7 +14044,6 @@ MonoBehaviour:
   chaserSpawnPoint: {fileID: 983249316}
   portalManager: {fileID: 479535480}
   countdownSeconds: 10
-  portalSpawnTime: 30
   endgameTimer: 60
 --- !u!4 &965746142
 Transform:
@@ -15304,6 +15309,10 @@ PrefabInstance:
     - target: {fileID: 100000, guid: 36f53786afc847749c8bb8f5876f6b92, type: 3}
       propertyPath: m_Name
       value: ReviveItem
+      objectReference: {fileID: 0}
+    - target: {fileID: 100000, guid: 36f53786afc847749c8bb8f5876f6b92, type: 3}
+      propertyPath: m_IsActive
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 400000, guid: 36f53786afc847749c8bb8f5876f6b92, type: 3}
       propertyPath: m_LocalPosition.x

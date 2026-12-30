@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Script.item.items
 {
-    // 기존 아이템처럼 닿으면 획득. 실제 소모는 10초 소생이 끝났을 때 한다.
+    // 기존 맵과의 호환을 위한 아이템. 기본 소생에는 필요하지 않다.
     public class ReviveItem : NetworkBehaviour, IItem
     {
         public Sprite itemSprite;

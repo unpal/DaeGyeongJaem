@@ -46,6 +46,8 @@ public class PlayerRoundLifecycle : MonoBehaviour
         if (movement != null)
             movement.ResetForNextRound(spawnPosition, spawnRotation);
         gameState.RpcResetMovement(spawnPosition, spawnRotation);
+        // PrototypeRoundView가 Awake 이후에 추가하는 컴포넌트도 초기화한다.
+        if (fallDamage == null) fallDamage = GetComponent<FallDamage>();
         fallDamage?.ResetForNextRound();
         // playerNoise?.RestartPeriodicNoise();
 

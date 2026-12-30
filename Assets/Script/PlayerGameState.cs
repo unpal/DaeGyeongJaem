@@ -73,6 +73,22 @@ public class PlayerGameState : NetworkBehaviour
         if (!Object.HasStateAuthority)
             return;
 
+        if (IsDowned)
+        {
+            // 소생 거리와 화면 안내에 동일한 호스트 래그돌 위치를 사용한다.
+            if (movement != null && (RescuePosition - movement.RagdollPosition).sqrMagnitude > 0.0025f)
+                RescuePosition = movement.RagdollPosition;
+            if (!DeathTimer.Expired(Runner)) return;
+            if (roundGame == null) roundGame = FindFirstObjectByType<GameManager>();
+            if (roundGame != null) roundGame.ReportPlayerDied(this);
+            else
+            {
+                if (roundManager == null) roundManager = FindFirstObjectByType<PrototypeRoundManager>();
+                roundManager?.ReportPlayerEliminated(this);
+            }
+            return;
+        }
+
         bool hasInput = GetInput(out NetworkInputData input);
         bool pressed = hasInput && input.Buttons.IsSet(PlayerButtons.Catch) && !CatchWasHeld;
         // Missing input must not turn a held button into another press.
@@ -128,7 +144,6 @@ public class PlayerGameState : NetworkBehaviour
             roundGame.ReportPlayerDowned(state);
             if (state.IsDowned)
             {
-                state.GetComponent<PlayerCondition>()?.CancelRevive();
                 EndCatchSwing(CatchResult.Succeeded);
                 return;
             }
@@ -140,7 +155,7 @@ public class PlayerGameState : NetworkBehaviour
         PlayerGameState target = collider.GetComponentInParent<PlayerGameState>();
         return target != null && target != this && target.Object != null && target.Object.IsValid &&
             target.Runner == Runner && target.Object.HasStateAuthority &&
-            !target.IsSeeker && target.IsInPlayground && !target.IsDowned
+            target.CanBeDowned
             ? target.transform : null;
     }
 
@@ -237,10 +252,17 @@ public class PlayerGameState : NetworkBehaviour
     public NetworkBool HasEscaped { get; private set; }
 
     public bool IsInPlayground => !IsDead && !HasEscaped;
+    [Networked] public TickTimer DeathTimer { get; private set; }
+    [Networked] public TickTimer ProtectionTimer { get; private set; }
+    public bool IsProtected => ProtectionTimer.IsRunning && !ProtectionTimer.Expired(Runner);
+    public bool CanBeDowned => !IsSeeker && IsInPlayground && !IsDowned && !IsProtected;
+    public bool CanBeRevived => IsDowned && IsInPlayground && !DeathTimer.ExpiredOrNotRunning(Runner);
+    [Networked] public Vector3 RescuePosition { get; private set; }
 
 
     public override void Spawned()
     {
+        movement = GetComponent<Un>();
         //if (!Object.HasStateAuthority)
         //    return;
 
@@ -316,21 +338,30 @@ public class PlayerGameState : NetworkBehaviour
 
     public void MarkDowned()
     {
-        if (!Object.HasStateAuthority || IsSeeker || !IsInPlayground || IsDowned)
+        if (!Object.HasStateAuthority || !CanBeDowned)
             return;
 
         IsDowned = true;
-        GetComponent<Un>()?.ResetForNextRound();
+        DeathTimer = TickTimer.CreateFromSeconds(Runner, RoundRules.DownedSeconds);
+        GetComponent<PlayerCondition>()?.CancelRevive();
+        if (movement == null) movement = GetComponent<Un>();
+        movement?.EnterDownedRagdoll();
+        RescuePosition = movement != null ? movement.RagdollPosition : transform.position;
     }
 
     public void Revive()
     {
-        if (!Object.HasStateAuthority || !IsDowned || !IsInPlayground)
+        if (!Object.HasStateAuthority || !CanBeRevived)
             return;
 
         // 스태미나를 먼저 복구해야 바로 다시 쓰러지지 않는다.
         if (GetComponent<PlayerCondition>().CurrentMaxStamina > 0f)
+        {
             IsDowned = false;
+            DeathTimer = TickTimer.None;
+            ProtectionTimer = TickTimer.CreateFromSeconds(Runner, RoundRules.ProtectionSeconds);
+            movement?.StandUpAfterRevive();
+        }
     }
 
     public void MarkDead() //죽은거 마킹
@@ -340,6 +371,8 @@ public class PlayerGameState : NetworkBehaviour
 
         IsDead = true;
         IsDowned = false;
+        DeathTimer = ProtectionTimer = TickTimer.None;
+        GetComponent<PlayerCondition>()?.CancelRevive();
         RenderSettings.fog = false;
     }
 
@@ -349,6 +382,7 @@ public class PlayerGameState : NetworkBehaviour
             return;
 
         HasEscaped = true;
+        GetComponent<PlayerCondition>()?.CancelRevive();
         RenderSettings.fog = false;
     }
 
@@ -367,10 +401,7 @@ public class PlayerGameState : NetworkBehaviour
 
         Crowns = 0;
         IsSeeker = false;
-        ResetCatch();
-        IsDead = false;
-        IsDowned = false;
-        HasEscaped = false;
+        ResetRoundResult();
     }
     public void ResetRoundResult()
     {
@@ -379,6 +410,7 @@ public class PlayerGameState : NetworkBehaviour
 
         IsDead = false;
         IsDowned = false;
+        DeathTimer = ProtectionTimer = TickTimer.None;
         HasEscaped = false;
         ResetCatch();
     }

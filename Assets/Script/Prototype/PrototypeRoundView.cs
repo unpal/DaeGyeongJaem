@@ -8,7 +8,6 @@ using UnityEngine.InputSystem;
 public class PrototypeRoundView : MonoBehaviour
 {
     private PrototypeRoundManager manager;
-    private GameObject portal;
     private GUIStyle titleStyle;
     private GUIStyle rowStyle;
     private NetworkObject configuredCameraOwner;
@@ -26,9 +25,6 @@ public class PrototypeRoundView : MonoBehaviour
     {
         if (manager == null || manager.Object == null)
             return;
-
-        if (portal != null)
-            portal.SetActive(manager.Phase == PrototypeRoundPhase.Playing);
 
         EnsurePlayerDamageComponents();
 
@@ -50,6 +46,10 @@ public class PrototypeRoundView : MonoBehaviour
         if (!InGameUIManager.Instance) return;
 
         bool isSeeker = state != null && state.IsSeeker;
+        var game = manager.gameManager;
+        var objectives = game != null && game.Object != null && game.Object.IsValid &&
+            game.Phase == RoundPhase.Playing ? game.Objectives : null;
+        InGameUIManager.Instance.UpdateObjectives(objectives, state, condition);
         InGameUIManager.Instance.SetRoleUI(isSeeker);
 
         // #1 스태미나 (술래·도망자 공용)

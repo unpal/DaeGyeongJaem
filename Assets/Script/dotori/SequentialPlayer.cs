@@ -26,7 +26,6 @@ namespace Script.dotori
 
         [Header("Timeline Timers (Seconds)")]
         [SerializeField] private float countdownSeconds = 10f; // 카운트다운 시간
-        [SerializeField] private float portalSpawnTime = 30f; // 포탈 활성화 시간
         [SerializeField] private float endgameTimer = 60f; // 추격자가 플레이어 위치를 알게 되는 시간
 
         private SoundFollowingAgent spawnedChaser; // 생성된 추격자 컴포넌트
@@ -77,10 +76,8 @@ namespace Script.dotori
             }
 
             // 포탈 비활성화
-            if (portalManager != null)
-            {
-                portalManager.RpcDeactivateAllPortals();
-            }
+            if (portalManager != null && portalManager.Object != null && portalManager.Object.IsValid)
+                portalManager.EndRound();
 
             // 사운드 및 UI 정리
             RpcStopBGM();
@@ -182,23 +179,6 @@ namespace Script.dotori
             }
             RpcPlayChaserSpawnSound();
 
-            while (timer < portalSpawnTime)
-            {
-                timer += Time.deltaTime;
-                yield return null;
-            }
-
-            if (DialogueController.Instance != null)
-            {
-                DialogueController.Instance.RpcShow("PortalSpawn");
-            }
-
-            if (portalManager != null)
-            {
-                portalManager.ActivateRandomPortals(1);
-                RpcPlayPortalSpawnSound();
-            }
-
             // 5. 엔드게임 대기 (60초 시점까지)
             while (timer < endgameTimer)
             {
@@ -246,7 +226,7 @@ namespace Script.dotori
         }
 
         [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
-        private void RpcPlayPortalSpawnSound()
+        public void RpcPlayPortalSpawnSound()
         {
             if (PublicSpeaker.Instance != null)
                 PublicSpeaker.Instance.PlayPortalSpawn();

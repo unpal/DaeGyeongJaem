@@ -50,7 +50,7 @@ public class PlayerMovement
 
         controller.maxSpeed =
             canSprint
-                ? runSpeed
+                ? runSpeed * condition.SprintMultiplier
                 : walkSpeed;
 
         if (canSprint)
