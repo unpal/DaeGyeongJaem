@@ -187,13 +187,20 @@ public class PrototypeLobbyBootstrap : MonoBehaviour, INetworkRunnerCallbacks
             {
                 GameMode = mode,
                 SessionName = roomCode,
-                PlayerCount = 7,
+                PlayerCount = 5,
                 EnableClientSessionCreation = false,
                 Scene = SceneRef.FromIndex(currentSceneIndex)
             });
 
             if (!result.Ok)
             {
+                Debug.LogError(
+                    $"[Fusion] StartGame 실패\n" +
+                    $"ShutdownReason: {result.ShutdownReason}\n" +
+                    $"RoomCode: {roomCode}\n" +
+                    $"GameMode: {mode}\n" +
+                    $"SceneIndex: {currentSceneIndex}"
+                );
                 entryError = JoinError(result.ShutdownReason);
                 MainMenuController.RequestedEntry = mode == GameMode.Client
                     ? MainMenuController.EntryMode.Join : MainMenuController.EntryMode.Choose;
@@ -209,6 +216,8 @@ public class PrototypeLobbyBootstrap : MonoBehaviour, INetworkRunnerCallbacks
         }
         catch (Exception exception)
         {
+
+
             Debug.LogException(exception);
             entryError = "서버에 연결하지 못했습니다. 다시 시도해 주세요.";
             MainMenuController.RequestedEntry = MainMenuController.EntryMode.Join;

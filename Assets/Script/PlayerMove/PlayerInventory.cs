@@ -18,6 +18,8 @@ public class PlayerInventory : MonoBehaviour
     public IReadOnlyList<ItemData> Items => MyItem;
     public int SelectedSlot => InventoryNum;
 
+    public PlayerIK playerIK;
+
     private void Awake()
     {
         EnsureReferences();
@@ -33,8 +35,31 @@ public class PlayerInventory : MonoBehaviour
         if (ownerUn == null)
             ownerUn = GetComponent<Un>();
         if (catalog == null) catalog = PrototypeItemCatalog.Load();
+        if (playerIK == null)
+            playerIK = GetComponent<PlayerIK>();
     }
+    private void UpdateSelectedIK()
+    {
+        EnsureReferences();
 
+        if (ownerUn == null) return;
+
+        if (playerIK == null) return;
+
+        if (InventoryNum < 0 || InventoryNum >= MyItem.Count)
+        {
+            playerIK.ClearItem();
+            return;
+        }
+
+        ItemData item = MyItem[InventoryNum];
+
+        var entry = catalog != null
+            ? catalog.Find(item.ItemName)
+            : null;
+
+        playerIK.SetSelectedItem(entry != null ? entry.prefab.gameObject : null);
+    }
     public bool AddItem(ItemData Item)
     {
         EnsureReferences();
@@ -59,11 +84,15 @@ public class PlayerInventory : MonoBehaviour
         }
 
         InventoryNum = InventoryNum == slotIndex ? -1 : slotIndex;
+
+        UpdateSelectedIK();
     }
 
     public void SwitchInventory(int Num)
     {
         InventoryNum = (Num >= -1 && Num < MaxSlots) ? Num : -1;
+
+        UpdateSelectedIK();
     }
 
     public bool UseItem(int slotIndex)
@@ -91,6 +120,7 @@ public class PlayerInventory : MonoBehaviour
         item?.OnUse(Condition);
         MyItem.RemoveAt(slotIndex);
         InventoryNum = -1;
+        UpdateSelectedIK();
         ownerUn?.NotifyInventoryRemoved(slotIndex);
         return true;
     }
@@ -119,6 +149,7 @@ public class PlayerInventory : MonoBehaviour
         MyItem.RemoveAt(slotIndex);
         if (entry.name == "ReviveItem") Condition.RemoveReviveItem(false);
         InventoryNum = -1;
+        UpdateSelectedIK();
         ownerUn.NotifyInventoryRemoved(slotIndex);
         return true;
     }
@@ -128,7 +159,9 @@ public class PlayerInventory : MonoBehaviour
         EnsureReferences();
         int index = MyItem.FindIndex(item => item != null && item.ItemName == itemName);
         if (index < 0) return false;
-        MyItem.RemoveAt(index); InventoryNum = -1;
+        MyItem.RemoveAt(index); 
+        InventoryNum = -1;
+        UpdateSelectedIK();
         ownerUn?.NotifyInventoryRemoved(index);
         return true;
     }
@@ -143,6 +176,7 @@ public class PlayerInventory : MonoBehaviour
         EnsureReferences();
         MyItem.Clear();
         InventoryNum = -1;
+        UpdateSelectedIK();
         ownerUn?.NotifyInventoryCleared();
     }
 
@@ -160,11 +194,15 @@ public class PlayerInventory : MonoBehaviour
             MyItem.RemoveAt(slotIndex);
 
         InventoryNum = -1;
+
+        UpdateSelectedIK();
     }
 
     public void SyncClear()
     {
         MyItem.Clear();
         InventoryNum = -1;
+
+        UpdateSelectedIK();
     }
 }

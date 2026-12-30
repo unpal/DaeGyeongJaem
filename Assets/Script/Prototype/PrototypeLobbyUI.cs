@@ -139,7 +139,7 @@ public class PrototypeLobbyUI : MonoBehaviour
                 ? "복사 완료!"
                 : "코드 복사";
         }
-        playerCountText.text = $"PLAYERS: {lobby.PlayerCount} / 7";
+        playerCountText.text = $"PLAYERS: {lobby.PlayerCount} / 5";
         bool canCopy = lobby.IsConnected && !string.IsNullOrEmpty(lobby.RoomCode);
         if (roomCopyButton != null) roomCopyButton.interactable = canCopy;
         if (escCopyButton != null) escCopyButton.interactable = canCopy;

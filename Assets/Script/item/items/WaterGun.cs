@@ -11,6 +11,7 @@ namespace Script.item.items
 
         public ItemData _itemData => new ItemData(ItemData.WaterGunItemName, 0f, itemSprite, OnUse);
 
+
         private void Awake()
         {
             ItemData.RegisterSprite(ItemData.WaterGunItemName, itemSprite);

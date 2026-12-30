@@ -208,8 +208,19 @@ public class ClimbingSandboxBootstrap : MonoBehaviour, INetworkRunnerCallbacks
 
     public void OnInput(NetworkRunner runner, NetworkInput input)
     {
-        if (_un != null)
-            input.Set(_un.GetNetworkInput());
+        Un[] players = FindObjectsByType<Un>(
+            FindObjectsSortMode.None);
+
+        foreach (var player in players)
+        {
+            if (player.Object != null && player.Object.HasInputAuthority)
+            {
+                input.Set(player.GetNetworkInput());
+                return;
+            }
+        }
+        //if (_un != null)
+        //    input.Set(_un.GetNetworkInput());
     }
 
     public void OnPlayerLeft(NetworkRunner runner, PlayerRef player) { }

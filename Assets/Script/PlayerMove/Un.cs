@@ -491,8 +491,11 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
             useItemPressed && !UseItemWasPressed && ItemUseCooldown.ExpiredOrNotRunning(Runner) &&
             data.SelectedSlot >= 0)
         {
-            UseItem(data.SelectedSlot);
-            ItemUseCooldown = TickTimer.CreateFromSeconds(Runner, 0.25f);
+            if (!_gameState.IsSeeker)
+                UseItem(data.SelectedSlot);
+            else
+                UseToyHammer();
+                ItemUseCooldown = TickTimer.CreateFromSeconds(Runner, 0.25f);
         }
 
         JumpWasPressed = data.Buttons.IsSet(PlayerButtons.Jump);
@@ -1389,8 +1392,55 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
     public void UseWaterGun()
     {
         if (Object == null || !Object.HasStateAuthority) return;
+        Debug.Log("물총 사용");
+        Debug.DrawRay(GetCameraPivotPosition(), _latestAimDirection, Color.red);
         if (PrototypeItemAim.Raycast(gameObject.scene.GetPhysicsScene(), GetCameraPivotPosition(),
             _latestAimDirection, WaterGunDistance, transform, out RaycastHit hit))
             hit.collider.GetComponentInParent<PlayerCondition>()?.RefreshWaterGunAttack();
     }
+
+    [Header("원뿔 공격 설정")]
+    public float attackRadius = 5f;       // 공격 사거리 (원뿔 높이)
+    [Range(0f, 360f)]
+    public float attackAngle = 80f;       // 원뿔 전체 각도 (예: 60도면 좌우 30도씩)
+    public LayerMask targetLayer;         // 공격 대상 레이어
+
+    public void UseToyHammer()
+    {
+        if (Object == null || !Object.HasStateAuthority) return;
+        if (!_gameState.IsSeeker) return;
+        Debug.Log("뿅망치 사용");
+        Collider[] targetsInRadius = Physics.OverlapSphere(transform.position, attackRadius, targetLayer);
+        float cosThreshold = Mathf.Cos((attackAngle * 0.5f) * Mathf.Deg2Rad);
+        foreach (Collider target in targetsInRadius)
+        {
+            // 타겟을 향하는 정규화된 방향 벡터
+            Vector3 directionToTarget = (target.transform.position - transform.position).normalized;
+
+            // 2. 정면 벡터와 타겟 방향 벡터의 내적(Dot) 계산
+            float dot = Vector3.Dot(transform.forward, directionToTarget);
+
+            // 내적 값이 임계값보다 크거나 같으면 원뿔 범위 안에 있음
+            if (dot >= cosThreshold)
+            {
+                target.GetComponent<PlayerCondition>().ApplyPermanentDamage(100);
+                // TODO: 데미지 처리 로직 연결
+                Debug.Log($"명중: {target.name}");
+            }
+        }
+    }
+    // 뿅망치 거리 측정
+    private void OnDrawGizmosSelected()
+    {
+        Gizmos.color = Color.red;
+        Gizmos.DrawWireSphere(transform.position, attackRadius);
+
+        Vector3 leftBoundary = Quaternion.Euler(0, -attackAngle * 0.5f, 0) * transform.forward;
+        Vector3 rightBoundary = Quaternion.Euler(0, attackAngle * 0.5f, 0) * transform.forward;
+
+        Gizmos.color = Color.yellow;
+        Gizmos.DrawRay(transform.position, leftBoundary * attackRadius);
+        Gizmos.DrawRay(transform.position, rightBoundary * attackRadius);
+    }
+
 }

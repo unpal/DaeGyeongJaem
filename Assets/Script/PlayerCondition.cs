@@ -231,6 +231,7 @@ public void ApplyTemporaryDamage(float amount)
     {
         if (!Object.HasStateAuthority || IsDamageImmune || playerGameState.IsDowned)
             return;
+        Debug.Log("Hit");
 
         BurnRemaining = Mathf.Max(WaterGunAttackRemaining, WaterGunAttackDuration);
         RecoveryDelayRemaining = recoverDelay;
