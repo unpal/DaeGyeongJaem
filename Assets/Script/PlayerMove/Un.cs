@@ -55,6 +55,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
     [Networked] private Vector3 NetSurfaceNormal { get; set; }
 
     public StateMachine statemachine => (Object != null && Object.IsValid) ? NetState : stateMachine;
+    public CinemachineVirtualCamera PlayerCamera => cam;
     public PrototypeItemInput ItemInput => itemInput;
     public bool OpenEyesHeld => itemInput != null && itemInput.OpenEyes.IsPressed();
     public bool IsGrounded => _cc != null && _cc.enabled && _cc.isGrounded;
@@ -177,6 +178,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
 
             if (cam != null)
             {
+                cam.Priority = 100;
                 cam.Follow = null;
                 cam.LookAt = null;
                 cam.transform.SetParent(camPivot, false);
@@ -261,9 +263,36 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         _sprintAction?.Disable();
         itemInput?.SetRole(false, true);
 
+        ResetInputState();
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (!hasFocus)
+        {
+            ResetInputState();
+            itemInput?.SetRole(false, true);
+        }
+        else
+        {
+            _mouseDelta = Vector2.zero;
+        }
+    }
+
+    private void ResetInputState()
+    {
         _moveInput = Vector2.zero;
+        _mouseDelta = Vector2.zero;
         _jumpPressed = false;
         _attackPressed = false;
+    }
+
+    private bool IsInputBlocked()
+    {
+        return !isActiveAndEnabled ||
+            (Application.isPlaying && !Application.isFocused) ||
+            Cursor.visible ||
+            PrototypeSettingsPanel.IsOpen;
     }
 
     public NetworkInputData GetNetworkInput()
@@ -277,9 +306,16 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         };
 
         bool isSeeker = _gameState != null && _gameState.IsSeeker;
-        bool blocked = !isActiveAndEnabled || Cursor.visible || PrototypeSettingsPanel.IsOpen;
+        bool blocked = IsInputBlocked();
         itemInput?.SetRole(isSeeker, blocked);
         if (blocked) return data;
+
+        if (_rawInput != null)
+        {
+            _moveInput = _playerActions.Move.ReadValue<Vector2>();
+            _jumpPressed = _playerActions.Jump.IsPressed();
+            _attackPressed = _playerActions.Attack.IsPressed();
+        }
 
         int selectedSlot = (_playerInventory != null && !isSeeker)
             ? _playerInventory.SelectedSlot
@@ -522,7 +558,7 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
         if (Object == null || !Object.HasInputAuthority || _playerInventory == null)
             return;
 
-        bool blocked = Cursor.visible || PrototypeSettingsPanel.IsOpen;
+        bool blocked = IsInputBlocked();
         itemInput?.SetRole(_gameState != null && _gameState.IsSeeker, blocked);
         if (blocked || (_gameState != null && !_gameState.CanMove)) return;
 
@@ -1265,11 +1301,23 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
 
     public void OnMove(InputAction.CallbackContext context)
     {
+        if (Application.isPlaying && !Application.isFocused)
+        {
+            _moveInput = Vector2.zero;
+            return;
+        }
+
         _moveInput = context.ReadValue<Vector2>();
     }
 
     public void OnJump(InputAction.CallbackContext context)
     {
+        if (Application.isPlaying && !Application.isFocused)
+        {
+            _jumpPressed = false;
+            return;
+        }
+
         _jumpPressed = context.started || context.performed;
     }
 
@@ -1280,12 +1328,18 @@ public class Un : NetworkBehaviour, RawInput.IPlayerActions
 
     public void OnAttack(InputAction.CallbackContext context)
     {
+        if (Application.isPlaying && !Application.isFocused)
+        {
+            _attackPressed = false;
+            return;
+        }
+
         _attackPressed = context.started || context.performed;
     }
 
     public void OnLook(InputAction.CallbackContext context)
     {
-        if (Cursor.visible || PrototypeSettingsPanel.IsOpen)
+        if (IsInputBlocked())
         {
             _mouseDelta = Vector2.zero;
             return;

@@ -34,7 +34,7 @@ namespace Script.dotori
                 return;
             }
 
-            UpdateCameraPriorities();
+            SetZero();
         }
 
         private void Update()

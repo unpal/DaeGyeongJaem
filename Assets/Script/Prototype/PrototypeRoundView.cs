@@ -24,6 +24,15 @@ public class PrototypeRoundView : MonoBehaviour
 
     private void Update()
     {
+        if (Application.isFocused && !PrototypeSettingsPanel.IsOpen &&
+            (Cursor.visible || Cursor.lockState != CursorLockMode.Locked))
+        {
+            bool clicked = (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame) ||
+                Input.GetMouseButtonDown(0);
+            if (clicked)
+                SetCursorLocked(true);
+        }
+
         if (manager == null || manager.Object == null)
             return;
 
@@ -155,6 +164,18 @@ public class PrototypeRoundView : MonoBehaviour
         }
     }
 
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (hasFocus && !PrototypeSettingsPanel.IsOpen)
+            SetCursorLocked(true);
+    }
+
+    private static void SetCursorLocked(bool locked)
+    {
+        Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
+        Cursor.visible = !locked;
+    }
+
     private void ConfigureFirstPersonCamera(NetworkObject localPlayer)
     {
         configuredCameraOwner = localPlayer;
@@ -163,37 +184,48 @@ public class PrototypeRoundView : MonoBehaviour
         if (mainCamera != null && mainCamera.GetComponent<CinemachineBrain>() == null)
             mainCamera.gameObject.AddComponent<CinemachineBrain>();
 
-        Transform cameraLook = localPlayer.transform.Find("CameraLook");
-        Transform virtualCameraTransform = localPlayer.transform.Find("CameraLook/Virtual Camera");
+        Un movement = localPlayer.GetComponent<Un>();
+        CinemachineVirtualCamera virtualCamera = movement != null ? movement.PlayerCamera : null;
 
-        if (cameraLook == null || virtualCameraTransform == null)
+        if (virtualCamera == null)
         {
-            Debug.LogError("[Prototype] Capsule의 CameraLook/Virtual Camera를 찾지 못했습니다.");
-            return;
+            Transform legacyCameraTransform = localPlayer.transform.Find("CameraLook/Virtual Camera");
+            if (legacyCameraTransform != null)
+                virtualCamera = legacyCameraTransform.GetComponent<CinemachineVirtualCamera>();
         }
 
-        CameraMove oldCameraMove = virtualCameraTransform.GetComponent<CameraMove>();
-        if (oldCameraMove != null)
-            oldCameraMove.enabled = false;
+        if (virtualCamera == null)
+            virtualCamera = localPlayer.GetComponentInChildren<CinemachineVirtualCamera>(true);
 
-        cameraLook.localPosition = new Vector3(0f, 1.6f, 0f);
-        virtualCameraTransform.localPosition = Vector3.zero;
-        virtualCameraTransform.localRotation = Quaternion.identity;
-
-        CinemachineVirtualCamera virtualCamera =
-            virtualCameraTransform.GetComponent<CinemachineVirtualCamera>();
         if (virtualCamera != null)
         {
+            CameraMove oldCameraMove = virtualCamera.GetComponent<CameraMove>();
+            if (oldCameraMove != null)
+                oldCameraMove.enabled = false;
+
+            if (movement == null)
+            {
+                Transform cameraLook = localPlayer.transform.Find("CameraLook");
+                if (cameraLook != null)
+                    cameraLook.localPosition = new Vector3(0f, 1.6f, 0f);
+                virtualCamera.transform.localPosition = Vector3.zero;
+                virtualCamera.transform.localRotation = Quaternion.identity;
+            }
+
             virtualCamera.Priority = 100;
             virtualCamera.m_Lens.FieldOfView = 60f;
             virtualCamera.m_Lens.NearClipPlane = 0.25f;
+        }
+        else
+        {
+            Debug.LogWarning("[Prototype] 로컬 플레이어의 Virtual Camera를 찾지 못했습니다.");
         }
 
         foreach (Renderer bodyRenderer in localPlayer.GetComponentsInChildren<Renderer>(true))
             bodyRenderer.enabled = true;
 
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        if (Application.isFocused && !PrototypeSettingsPanel.IsOpen)
+            SetCursorLocked(true);
     }
 
     //private void BuildWorld()

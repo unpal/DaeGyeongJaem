@@ -27,6 +27,7 @@ public class PrototypeLobbyBootstrap : MonoBehaviour, INetworkRunnerCallbacks
     private static string entryError;
     private bool sessionStarted;
     private bool isLeaving;
+    private Un cachedLocalPlayer;
     //이름
     //플레이어 networkobject spawn 됨 > playergamestate가 rpc 로 host에 전달
     public static string LocalPlayerName { get; private set; } = string.Empty;
@@ -343,16 +344,42 @@ public class PrototypeLobbyBootstrap : MonoBehaviour, INetworkRunnerCallbacks
     //네트워크 입력인데 이 밑으로는 제가 할수있는 영역이 아니에요..
     public void OnInput(NetworkRunner networkRunner, NetworkInput input)
     {
-        if (!networkRunner.TryGetPlayerObject(networkRunner.LocalPlayer, out NetworkObject playerObject) ||
-            playerObject == null)
+        Un localMovement = null;
+        PlayerGameState state = null;
+
+        if (networkRunner.TryGetPlayerObject(networkRunner.LocalPlayer, out NetworkObject playerObject) &&
+            playerObject != null)
+        {
+            localMovement = playerObject.GetComponent<Un>();
+            state = playerObject.GetComponent<PlayerGameState>();
+            cachedLocalPlayer = localMovement;
+        }
+        else
+        {
+            if (cachedLocalPlayer == null || cachedLocalPlayer.Object == null ||
+                !cachedLocalPlayer.Object.IsValid || !cachedLocalPlayer.Object.HasInputAuthority)
+            {
+                cachedLocalPlayer = null;
+                foreach (Un candidate in FindObjectsByType<Un>(FindObjectsSortMode.None))
+                {
+                    if (candidate != null && candidate.Object != null &&
+                        candidate.Object.IsValid && candidate.Object.HasInputAuthority)
+                    {
+                        cachedLocalPlayer = candidate;
+                        break;
+                    }
+                }
+            }
+
+            localMovement = cachedLocalPlayer;
+            if (localMovement != null)
+                state = localMovement.GetComponent<PlayerGameState>();
+        }
+
+        if (localMovement == null)
             return;
 
-        Un Un = playerObject.GetComponent<Un>();
-        PlayerGameState state = playerObject.GetComponent<PlayerGameState>();
-        if (Un == null)
-            return;
-
-        input.Set(state != null && !state.IsInPlayground ? default : Un.GetNetworkInput());
+        input.Set(state != null && !state.IsInPlayground ? default : localMovement.GetNetworkInput());
     }
 
     public void OnConnectedToServer(NetworkRunner r) { }

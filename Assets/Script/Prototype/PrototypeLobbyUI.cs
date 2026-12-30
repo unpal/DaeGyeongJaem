@@ -174,10 +174,19 @@ public class PrototypeLobbyUI : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (lobby == null || !lobby.IsConnected || roomPanel == null || !roomPanel.activeSelf)
+        if (!Application.isFocused || lobby == null || !lobby.IsConnected || roomPanel == null || !roomPanel.activeSelf)
             return;
 
         if (Input.GetKey(KeyCode.Escape))
+            return;
+
+        SetCursorLocked(!IsEscMenuOpen && !cursorUnlocked);
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (!hasFocus || lobby == null || !lobby.IsConnected || roomPanel == null || !roomPanel.activeSelf ||
+            PrototypeSettingsPanel.IsOpen)
             return;
 
         SetCursorLocked(!IsEscMenuOpen && !cursorUnlocked);

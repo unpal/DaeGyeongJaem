@@ -53,6 +53,39 @@ public class PrototypeUIFeatureTests
     }
 
     [Test]
+    public void FocusLossClearsBufferedMovementAndActionInputs()
+    {
+        bool wasVisible = Cursor.visible;
+        var player = new GameObject("Focus loss input test");
+        try
+        {
+            var movement = player.AddComponent<Un>();
+            var rotation = Quaternion.Euler(0f, 75f, 0f);
+            movement.ResetForNextRound(Vector3.zero, rotation);
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(Un).GetField("_moveInput", fields).SetValue(movement, Vector2.one);
+            typeof(Un).GetField("_mouseDelta", fields).SetValue(movement, new Vector2(3f, -2f));
+            typeof(Un).GetField("_jumpPressed", fields).SetValue(movement, true);
+            typeof(Un).GetField("_attackPressed", fields).SetValue(movement, true);
+
+            typeof(Un).GetMethod("OnApplicationFocus", fields).Invoke(movement, new object[] { false });
+
+            Cursor.visible = false;
+            var afterFocusLoss = movement.GetNetworkInput();
+            Assert.That(afterFocusLoss.BodyYaw, Is.EqualTo(75f).Within(0.001f));
+            Assert.That(afterFocusLoss.Move, Is.EqualTo(Vector2.zero));
+            Assert.That(afterFocusLoss.Look, Is.EqualTo(Vector2.zero));
+            Assert.That(afterFocusLoss.Buttons.IsSet(PlayerButtons.Jump), Is.False);
+            Assert.That(afterFocusLoss.Buttons.IsSet(PlayerButtons.Attack), Is.False);
+        }
+        finally
+        {
+            Object.DestroyImmediate(player);
+            Cursor.visible = wasVisible;
+        }
+    }
+
+    [Test]
     public void PlayerPrefabHasClimbingConfigAndCompleteRagdollReferences()
     {
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefab/Player.prefab");
